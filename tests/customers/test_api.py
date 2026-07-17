@@ -56,9 +56,7 @@ def test_list_customers(authenticated_client) -> None:
     assert len(response.json()["results"]) == 2
 
 
-def test_retrieve_customer(authenticated_client) -> None:
-    customer = create_customer()
-
+def test_retrieve_customer(authenticated_client, customer) -> None:
     response = authenticated_client.get(reverse("customer-detail", args=[customer.pk]))
 
     assert response.status_code == status.HTTP_200_OK
@@ -81,9 +79,23 @@ def test_search_customers(authenticated_client) -> None:
     assert response.json()["results"][0]["email"] == "bob@example.com"
 
 
-def test_patch_customer(manager_client) -> None:
-    customer = create_customer()
+def test_order_customers_by_name(authenticated_client) -> None:
+    create_customer(name="Zoe Adams", email="zoe@example.com")
+    create_customer(name="Alice Brown", email="alice.brown@example.com")
 
+    response = authenticated_client.get(
+        reverse("customer-list"),
+        {"ordering": "name"},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert [customer["name"] for customer in response.json()["results"]] == [
+        "Alice Brown",
+        "Zoe Adams",
+    ]
+
+
+def test_patch_customer(manager_client, customer) -> None:
     response = manager_client.patch(
         reverse("customer-detail", args=[customer.pk]),
         {"company_name": "Updated Company"},
@@ -93,6 +105,35 @@ def test_patch_customer(manager_client) -> None:
     assert response.status_code == status.HTTP_200_OK
     customer.refresh_from_db()
     assert customer.company_name == "Updated Company"
+
+
+def test_authenticated_user_cannot_patch_customer(
+    authenticated_client,
+    customer,
+) -> None:
+    response = authenticated_client.patch(
+        reverse("customer-detail", args=[customer.pk]),
+        {"company_name": "Forbidden update"},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    customer.refresh_from_db()
+    assert customer.company_name == "Acme Inc."
+
+
+def test_delete_customer(admin_client, customer) -> None:
+    response = admin_client.delete(reverse("customer-detail", args=[customer.pk]))
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    assert not Customer.objects.filter(pk=customer.pk).exists()
+
+
+def test_customer_with_orders_cannot_be_deleted(admin_client, order) -> None:
+    response = admin_client.delete(reverse("customer-detail", args=[order.customer_id]))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert Customer.objects.filter(pk=order.customer_id).exists()
 
 
 def test_duplicate_customer_email_returns_bad_request(manager_client) -> None:

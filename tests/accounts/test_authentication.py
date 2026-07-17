@@ -42,6 +42,24 @@ def test_obtain_jwt_token(api_client) -> None:
     assert "refresh" in response.json()
 
 
+def test_refresh_jwt_token(api_client) -> None:
+    user, password = create_user_with_runtime_password()
+    token_response = api_client.post(
+        reverse("token_obtain_pair"),
+        {"username": user.username, "password": password},
+        format="json",
+    )
+
+    response = api_client.post(
+        reverse("token_refresh"),
+        {"refresh": token_response.json()["refresh"]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert "access" in response.json()
+
+
 def test_current_user_endpoint_works_with_bearer_token(api_client) -> None:
     user, password = create_user_with_runtime_password()
     access_token = get_access_token(

@@ -1,10 +1,10 @@
+from datetime import UTC, datetime
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework import status
 
-from apps.customers.models import Customer
-from apps.orders.models import Order
 from apps.tasks.models import Task
 
 pytestmark = pytest.mark.django_db
@@ -17,16 +17,6 @@ def create_task(
     priority: str = Task.Priority.NORMAL,
 ) -> Task:
     return Task.objects.create(title=title, status=status, priority=priority)
-
-
-@pytest.fixture
-def customer() -> Customer:
-    return Customer.objects.create(name="Alice Johnson", email="alice@example.com")
-
-
-@pytest.fixture
-def order(customer, user) -> Order:
-    return Order.objects.create(customer=customer, created_by=user)
 
 
 def test_create_task(manager_client) -> None:
@@ -93,6 +83,42 @@ def test_filter_tasks_by_priority(authenticated_client) -> None:
     assert response.json()["results"][0]["id"] == urgent_task.pk
 
 
+def test_filter_tasks_by_assigned_to(authenticated_client, user) -> None:
+    assigned_task = Task.objects.create(title="Assigned task", assigned_to=user)
+    create_task(title="Unassigned task")
+
+    response = authenticated_client.get(
+        reverse("task-list"),
+        {"assigned_to": user.pk},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["count"] == 1
+    assert response.json()["results"][0]["id"] == assigned_task.pk
+
+
+def test_order_tasks_by_due_date(authenticated_client) -> None:
+    later_task = Task.objects.create(
+        title="Later task",
+        due_date=datetime(2026, 8, 15, tzinfo=UTC),
+    )
+    earlier_task = Task.objects.create(
+        title="Earlier task",
+        due_date=datetime(2026, 8, 1, tzinfo=UTC),
+    )
+
+    response = authenticated_client.get(
+        reverse("task-list"),
+        {"ordering": "due_date"},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert [task["id"] for task in response.json()["results"]] == [
+        earlier_task.pk,
+        later_task.pk,
+    ]
+
+
 def test_assign_task_to_user(manager_client) -> None:
     task = create_task()
     assignee = get_user_model().objects.create_user(username="employee")
@@ -136,9 +162,7 @@ def test_link_task_to_order(manager_client, order) -> None:
     assert task.order == order
 
 
-def test_patch_task_status(manager_client) -> None:
-    task = create_task()
-
+def test_patch_task_status(manager_client, task) -> None:
     response = manager_client.patch(
         reverse("task-detail", args=[task.pk]),
         {"status": Task.Status.IN_PROGRESS},
@@ -204,9 +228,7 @@ def test_search_tasks(authenticated_client) -> None:
     assert response.json()["results"][0]["title"] == "Prepare invoice"
 
 
-def test_delete_task(admin_client) -> None:
-    task = create_task()
-
+def test_delete_task(admin_client, task) -> None:
     response = admin_client.delete(reverse("task-detail", args=[task.pk]))
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
